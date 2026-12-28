@@ -26,7 +26,50 @@ jobs:
           java-version: '21'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Apply PiskoTV player improvements
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('app/src/main/java/com/phlox/tvwebbrowser')
+          changes=[
+              ["player/NativePlayer.kt","    fun seekTo(position: Double)","    private val audioPrefs get() = positionsPrefs\n    val stereoPreferred get() = audioPrefs.getBoolean(\"prefer_stereo\", true)\n    var remoteStep: Int\n        get() = audioPrefs.getInt(\"remote_step\", 5).coerceIn(1, 3600)\n        set(value) { audioPrefs.edit().putInt(\"remote_step\", value).apply() }\n\n    fun useStereo(enabled: Boolean) {\n        audioPrefs.edit().putBoolean(\"prefer_stereo\", enabled).apply()\n        val p = player ?: return\n        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()\n            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)\n            .setMaxAudioChannelCount(if (enabled) 2 else Int.MAX_VALUE)\n            .build()\n    }\n\n    fun seekTo(position: Double)"],
+              ["player/NativePlayer.kt","        this.player = player","        this.player = player\n        if (stereoPreferred) useStereo(true)"],
+              ["player/NativePlayer.kt","seekStreak <= 2 -> 10.0","seekStreak <= 2 -> remoteStep.toDouble()"],
+              ["player/NativePlayer.kt","seekStreak <= 5 -> 30.0","seekStreak <= 5 -> maxOf(remoteStep.toDouble(), 30.0)"],
+              ["player/NativePlayer.kt","seekStreak <= 9 -> 60.0","seekStreak <= 9 -> maxOf(remoteStep.toDouble(), 60.0)"],
+              ["player/NativePlayer.kt","else -> 120.0","else -> maxOf(remoteStep.toDouble(), 120.0)"],
+              ["player/NativePlayer.kt","player.seekTo((position * 1000).toLong().coerceAtLeast(0))","val end = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE\n        player.seekTo((position * 1000).toLong().coerceIn(0L, end))"],
+              ["player/NativePlayer.kt","        if (savedSpeed != 1f) player.setPlaybackSpeed(savedSpeed)","        if (savedSpeed != 1f && positionsPrefs.getBoolean(\"keep_speed\", false)) player.setPlaybackSpeed(savedSpeed)"],
+              ["player/NativePlayer.kt","    fun setSpeed(speed: Float)","    var rememberTempo: Boolean\n        get() = positionsPrefs.getBoolean(\"keep_speed\", false)\n        set(value) { positionsPrefs.edit().putBoolean(\"keep_speed\", value).apply() }\n\n    fun setSpeed(speed: Float)"],
+              ["activity/main/VideoModeController.kt","        fun seekTo(position: Double)","        fun remoteSeconds(): Double = 10.0\n        fun seekTo(position: Double)"],
+              ["activity/main/VideoModeController.kt","seekStart + sign * STEP","seekStart + sign * host.remoteSeconds()"],
+              ["activity/main/VideoModeController.kt","sign * (STEP + heldDistance","sign * (host.remoteSeconds() + heldDistance"],
+              ["activity/main/view/PlayerScreenView.kt","        override fun seekTo(position: Double)","        override fun remoteSeconds() = player.remoteStep.toDouble()\n        override fun seekTo(position: Double)"],
+              ["activity/main/view/PlayerScreenView.kt","                \"В начало (0:00)\" to 0.0,\n                \"−10 мин\" to -600.0,\n                \"−1 мин\" to -60.0,\n                \"−30 сек\" to -30.0,\n                \"+30 сек\" to 30.0,\n                \"+1 мин\" to 60.0,\n                \"+5 мин\" to 300.0,\n                \"+15 мин\" to 900.0,\n                \"+30 мин\" to 1800.0,\n                \"+1 час\" to 3600.0,\n                \"+2 часа\" to 7200.0,","                \"В начало (0:00)\" to 0.0,\n                \"−2 часа\" to -7200.0,\n                \"−1 час\" to -3600.0,\n                \"−30 мин\" to -1800.0,\n                \"−15 мин\" to -900.0,\n                \"−10 мин\" to -600.0,\n                \"−5 мин\" to -300.0,\n                \"−2 мин\" to -120.0,\n                \"−1 мин\" to -60.0,\n                \"−30 сек\" to -30.0,\n                \"−15 сек\" to -15.0,\n                \"−10 сек\" to -10.0,\n                \"−5 сек\" to -5.0,\n                \"+5 сек\" to 5.0,\n                \"+10 сек\" to 10.0,\n                \"+15 сек\" to 15.0,\n                \"+30 сек\" to 30.0,\n                \"+1 мин\" to 60.0,\n                \"+2 мин\" to 120.0,\n                \"+5 мин\" to 300.0,\n                \"+10 мин\" to 600.0,\n                \"+15 мин\" to 900.0,\n                \"+30 мин\" to 1800.0,\n                \"+1 час\" to 3600.0,\n                \"+2 часа\" to 7200.0,"],
+              ["activity/main/view/PlayerScreenView.kt","                                val target = if (delta == 0.0) 0.0 else (state.media.position + delta).coerceIn(0.0, dur)\n                                player.seekTo(target)","                                if (delta == 0.0) player.seekTo(0.0) else player.seekBy(delta)"],
+              ["activity/main/view/PlayerScreenView.kt","                        4,\n                    )","                        4,\n                        jumps.indexOfFirst { it.second == -player.remoteStep.toDouble() }.coerceAtLeast(0),"],
+              ["activity/main/view/PlayerScreenView.kt","        val speed = player.speed","        val steps = listOf(5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)\n        fun stepText(n: Int) = when {\n            n == 3600 -> \"1 час\"\n            n >= 60 -> \"${n / 60} мин\"\n            else -> \"$n сек\"\n        }\n        choice(R.drawable.ic_speed, \"Шаг ← / →\", stepText(player.remoteStep),\n            steps.map { stepText(it) to (it == player.remoteStep) }) { player.remoteStep = steps[it] }\n        val stereo = player.stereoPreferred\n        choice(R.drawable.ic_audio_track, \"Звук\", if (stereo) \"Стерео\" else \"Авто\",\n            listOf(\"Стерео, если доступно\" to stereo, \"Авто / домашний кинотеатр\" to !stereo)) { player.useStereo(it == 0) }\n        val keep = player.rememberTempo\n        choice(R.drawable.ic_speed, \"Скорость нового видео\", if (keep) \"Последняя\" else \"1×\",\n            listOf(\"Всегда 1×\" to !keep, \"Запоминать\" to keep)) { player.rememberTempo = it == 1 }\n        val speed = player.speed"],
+              ["activity/main/view/VideoProgressView.kt","private val selected = context.themeColor(R.attr.tbColorDsSelected)","private val selected = 0xFFFF364F.toInt()"],
+              ["activity/main/view/VideoOsdView.kt","vb.tvDuration.text = format(duration)","vb.tvDuration.text = \"−\" + format((duration - (target ?: position)).coerceAtLeast(0.0))"],
+              ["activity/main/view/VideoOsdView.kt","        setBackgroundResource(R.drawable.ds_video_scrim)","        vb.tvTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD)\n        vb.tvPosition.typeface = android.graphics.Typeface.MONOSPACE\n        vb.tvDuration.typeface = android.graphics.Typeface.MONOSPACE\n        setBackgroundResource(R.drawable.ds_video_scrim)"],
+              ["activity/main/view/PlayerPanelView.kt","setBackgroundColor(context.themeColor(R.attr.tbColorDsScrim))","setBackgroundColor(0xE810131B.toInt())"],
+              ["activity/main/view/PlayerPanelView.kt","            rb.root.setOnClickListener { row.action() }","            rb.root.setOnFocusChangeListener { view, focused ->\n                val scale = if (focused) 1.025f else 1f\n                view.animate().scaleX(scale).scaleY(scale).setDuration(120L).start()\n            }\n            rb.root.setOnClickListener { row.action() }"],
+              ["activity/main/VideoModeController.kt","const val STEP = 10.0","const val STEP = 5.0"],
+              ["activity/main/VideoModeController.kt","fun remoteSeconds(): Double = 10.0","fun remoteSeconds(): Double = 5.0"],
+          ]
+          outputs={}
+          for file,old,new in changes:
+              path=root/file
+              source=outputs.get(path) or path.read_text(encoding='utf8')
+              if source.count(old)!=1: raise RuntimeError(f'Unexpected source revision: {file}: {old[:90]}')
+              outputs[path]=source.replace(old,new,1)
+          for path,source in outputs.items():
+              path.write_text(source,encoding='utf8')
+              print('Updated',path)
+          PY
+          git diff --stat
 
       - name: Build PiskoTV WebView APK
         run: |
